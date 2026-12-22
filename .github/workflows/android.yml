@@ -23,80 +23,58 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract project ZIP if needed
+      - name: Extract MANIK project
         shell: bash
         run: |
           mkdir -p extracted
 
-          find . -maxdepth 3 -type f -iname "*.zip" \
+          find . -type f -iname "*.zip" \
             -not -path "./.git/*" -print0 |
           while IFS= read -r -d '' file; do
-            echo "Extracting: $file"
             unzip -oq "$file" -d extracted
           done
 
-      - name: Find MANIK Android project
+      - name: Find Android project
         id: project
         shell: bash
         run: |
-          PROJECT_DIR=""
+          FILE=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path "./.git/*" \
+            -not -path "*/.gradle/*" | head -n 1)
 
-          while IFS= read -r file; do
-            dir="${file%/*}"
-            PROJECT_DIR="$dir"
-            break
-          done < <(
-            find . -type f \
-              \( -name settings.gradle -o -name settings.gradle.kts \) \
-              -not -path "./.git/*" \
-              -not -path "*/.gradle/*"
-          )
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Android Gradle project not found!"
+          if [ -z "$FILE" ]; then
+            echo "Android project not found"
             exit 1
           fi
 
-          echo "Project found: $PROJECT_DIR"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          DIR=$(dirname "$FILE")
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Found: $DIR"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android packages
-        run: |
-          sdkmanager --licenses || true
-          sdkmanager "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+        with:
+          cmdline-tools-version: latest
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build MANIK APK
-        working-directory: .
+        shell: bash
         run: |
           cd "${{ steps.project.outputs.dir }}"
           gradle --no-daemon assembleDebug
-
-      - name: Find APK
-        id: apk
-        shell: bash
-        run: |
-          APK=$(find "${{ steps.project.outputs.dir }}" \
-            -type f -name "*.apk" \
-            -path "*/build/outputs/apk/*" | head -n 1)
-
-          if [ -z "$APK" ]; then
-            echo "APK not found!"
-            exit 1
-          fi
-
-          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-          echo "APK found: $APK"
 
       - name: Upload MANIK APK
         uses: actions/upload-artifact@v4
         with:
           name: MANIK-BROWSER-APK
-          path: ${{ env.APK_PATH }}
+          path: |
+            ${{ steps.project.outputs.dir }}/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
